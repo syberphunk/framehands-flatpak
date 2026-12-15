@@ -332,6 +332,8 @@ def steamvr_started():
 
 
 def log_status(report):
+    if report["setup"] == "none" and not LOG.parent.is_dir():
+        return
     running = [unit.removeprefix("framehands-").removesuffix(".service")
                for unit, state in report["units"].items() if state["active"]]
     summary = (f"status setup={report['setup']} steamvr={report['steamvr']} hook={report['camera_hook']} "
