@@ -325,11 +325,9 @@ def setup():
             raise Failure("\n".join(found))
         CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         CONFIG_DIR.chmod(0o700)
-        first = not CONFIG.exists()
-        if first:
+        if not CONFIG.exists():
             say("Creating FrameHands settings")
             write_atomic(CONFIG, (root() / "config/default.conf").read_text(), 0o600)
-            load("framehands_cli", root() / "framehands").set_configs({"TRACKING": "1", "AUTO_START": "1"})
         fetcher = root() / "hands/mercury/fetch-models.py"
         if fetcher.is_file() and run(sys.executable, str(fetcher), "--check").returncode != 0:
             say("Downloading Mercury tracking models")
@@ -343,8 +341,6 @@ def setup():
         running = [unit for unit in MANAGED_UNITS if active(unit)]
         if running:
             ctl("try-restart", *running)
-        elif first and active("steamvr.service") and camera_hook_loaded():
-            cli("enable")
     if active("steamvr.service") and not camera_hook_loaded():
         say("Restart SteamVR when ready to load the camera hook and input driver.")
     say("FrameHands is set up.")
@@ -394,34 +390,6 @@ def remove(purge_config, purge_models):
         say("Restart SteamVR when ready to unload the camera hook.")
 
 
-def set_option(key, value):
-    if not CONFIG.is_file():
-        raise Failure("set up FrameHands first")
-    commands = {
-        ("TRACKING", "1"): ("enable",), ("TRACKING", "0"): ("disable",),
-        ("RENDER", "1"): ("visuals-on",), ("RENDER", "0"): ("visuals-off",),
-        ("PAUSE_IN_GAMES", "1"): ("games-on",), ("PAUSE_IN_GAMES", "0"): ("games-off",),
-    }
-    if key == "HANDS_INTERACTION_MODE":
-        command = ("interaction-mode", value)
-    else:
-        command = commands.get((key, value))
-    if command:
-        result = cli(*command)
-        if result.returncode != 0:
-            raise Failure((result.stderr or result.stdout).strip())
-        return
-    allowed = {"DEBUG": ("0", "1"), "AUTO_RECOVER": ("0", "1"), "PERFORMANCE": ("quality", "balanced", "power")}
-    if value not in allowed.get(key, ()):
-        raise Failure(f"unsupported setting {key}={value}")
-    load("framehands_cli", root() / "framehands").set_config(key, value)
-    result = cli("sync")
-    if result.returncode != 0:
-        raise Failure((result.stderr or result.stdout).strip())
-    if key in ("DEBUG", "PERFORMANCE") and any(active(unit) for unit in MANAGED_UNITS[:4]):
-        cli("restart")
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="framehands-host")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -431,9 +399,6 @@ def main(argv=None):
     removal = commands.add_parser("remove")
     removal.add_argument("--config", action="store_true")
     removal.add_argument("--models", action="store_true")
-    option = commands.add_parser("set")
-    option.add_argument("key")
-    option.add_argument("value")
     commands.add_parser("installation")
     args = parser.parse_args(argv)
     try:
@@ -445,8 +410,6 @@ def main(argv=None):
             refresh()
         elif args.command == "remove":
             remove(args.config, args.models)
-        elif args.command == "set":
-            set_option(args.key, args.value)
         elif args.command == "installation":
             print(installation_flag())
     except (Failure, OSError, subprocess.CalledProcessError) as exc:
