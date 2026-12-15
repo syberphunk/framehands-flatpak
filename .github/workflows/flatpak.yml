@@ -51,11 +51,12 @@ jobs:
             hands/build/jsoncpp/install
             hands/build/jsoncpp/src/jsoncpp-*/LICENSE
             hands/build/mercury-deps/opencv
+            hands/build/mercury-deps/opencv-4.10.0/LICENSE
             hands/models/student
             hands/build/mercury-test-models
             hands/build/ume-deps/umeframe-*
             hands/build/ume-deps/ort-*
-          key: native-ubuntu22-${{ runner.arch }}-v1-${{ hashFiles('hands/Makefile', 'hands/models.pin', 'hands/mercury/build.sh', 'hands/mercury/fetch-models.py', 'hands/ume/build.sh') }}
+          key: native-ubuntu22-${{ runner.arch }}-v2-${{ hashFiles('hands/Makefile', 'hands/models.pin', 'hands/mercury/build.sh', 'hands/mercury/fetch-models.py', 'hands/ume/build.sh') }}
       - name: Build and run offline tests
         env:
           OPENVR_LIB: ${{ github.workspace }}/build/openvr
@@ -87,6 +88,7 @@ jobs:
             hands/build/jsoncpp/install
             hands/build/jsoncpp/src/jsoncpp-*/LICENSE
             hands/build/mercury-deps/opencv
+            hands/build/mercury-deps/opencv-4.10.0/LICENSE
             hands/models/student
             hands/build/mercury-test-models
             hands/build/ume-deps/umeframe-*
