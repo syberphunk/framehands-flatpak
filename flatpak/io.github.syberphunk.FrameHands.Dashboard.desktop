@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FrameHands
+Comment=Hand tracking controls
+Exec=framehands-dashboard
+Icon=io.github.syberphunk.FrameHands
+Terminal=false
+Categories=Utility;

@@ -74,6 +74,14 @@ def cli(*args):
     return host_run("python3", str(host_files() / "lib/framehands/framehands"), *args, timeout=120)
 
 
+def open_dashboard():
+    unit = Path.home() / ".config/systemd/user/framehands-dashboard.service"
+    if host_run("test", "-f", str(unit))[0] != 0:
+        return
+    command = host_command("python3", str(host_files() / "lib/framehands/framehands"), "run-dashboard")
+    os.execvp(command[0], command)
+
+
 def in_thread(work, done):
     def run():
         try:
@@ -404,4 +412,7 @@ class Application(Adw.Application):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--dashboard"]:
+        open_dashboard()
+        del sys.argv[1:]
     sys.exit(Application().run(sys.argv))
