@@ -27,10 +27,10 @@ command -v flatpak >/dev/null || { echo "flatpak is not installed" >&2; exit 1; 
 flatpak info --arch=aarch64 "$RUNTIME//$RUNTIME_BRANCH" >/dev/null 2>&1 ||
   { echo "needs $RUNTIME//$RUNTIME_BRANCH for aarch64 from Flathub" >&2; exit 1; }
 
-if tar -tzf "$payload" | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+if tar -tzf "$payload" | grep -E '(^/|(^|/)\.\.(/|$))' >/dev/null; then
   echo "payload has unsafe paths" >&2; exit 1
 fi
-if tar -tvzf "$payload" | grep -Eq '^[lh]'; then
+if tar -tvzf "$payload" | grep -E '^[lh]' >/dev/null; then
   echo "payload contains links" >&2; exit 1
 fi
 
