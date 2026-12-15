@@ -1,0 +1,211 @@
+name: flatpak
+
+on:
+  push:
+    branches: [flatpak]
+    tags: ['v*-flatpak.*']
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  binaries:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Resolve the version
+        id: version
+        run: |
+          set -eu
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            version=${GITHUB_REF_NAME#v}
+          else
+            version=0.0.0-dev.$(git rev-parse --short=12 HEAD)
+          fi
+          case $version in *[!0-9A-Za-z.+-]*) echo "refusing version: $version" >&2; exit 1 ;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install ARM64 build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build curl unzip pkg-config patchelf \
+            libgbm-dev libdrm-dev libegl1-mesa-dev libgles2-mesa-dev libeigen3-dev libudev-dev libvulkan-dev glslang-tools
+      - name: Fetch pinned OpenVR ARM64 API library
+        run: |
+          mkdir -p build/openvr
+          curl -fL https://raw.githubusercontent.com/ValveSoftware/openvr/0924064316de3effbcd1acf1e309182a2deb1c05/bin/linuxarm64/libopenvr_api.so \
+            -o build/openvr/libopenvr_api.so
+          echo 'cc3671d24dd23fb61494e8a8327cf4fe7f638a60508ff7225984a03f2f5947e9  build/openvr/libopenvr_api.so' | sha256sum -c
+      - name: Restore native dependencies
+        id: native-cache
+        uses: actions/cache/restore@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            hands/build/ncnn-serial/*/install
+            hands/build/jsoncpp/install
+            hands/build/jsoncpp/src/jsoncpp-*/LICENSE
+            hands/build/mercury-deps/opencv
+            hands/models/student
+            hands/build/mercury-test-models
+            hands/build/ume-deps/umeframe-*
+            hands/build/ume-deps/ort-*
+          key: native-ubuntu22-${{ runner.arch }}-v1-${{ hashFiles('hands/Makefile', 'hands/models.pin', 'hands/mercury/build.sh', 'hands/mercury/fetch-models.py', 'hands/ume/build.sh') }}
+      - name: Build and run offline tests
+        env:
+          OPENVR_LIB: ${{ github.workspace }}/build/openvr
+          FRAMEHANDS_CACHED_OPENCV: ${{ steps.native-cache.outputs.cache-hit == 'true' && '1' || '0' }}
+        run: bash scripts/build.sh
+      - name: Validate FrameHands service and dashboard commands
+        run: python3 -m unittest discover -s tests -v
+      - name: Exercise Mercury with the pinned models
+        run: bash hands/mercury/test.sh
+      - name: Check binary architecture and external libraries
+        run: |
+          for bin in hands/build/fh-camera-receiver hands/build/libframehands-camera.so hands/build/fh-hands hands/build/mercury/libfh_mercury.so hands/build/ume/libfh_ume.so hands/build/ume/libfh_ume_onnxruntime.so renderer/build/framehands-view dashboard/build/framehands-dashboard pointer/build/fh-input pointer/build/driver_fh_pointer.so; do
+            readelf -h "$bin" | grep -q AArch64
+          done
+          for bin in renderer/build/framehands-view hands/build/libframehands-camera.so hands/build/fh-camera-receiver hands/build/fh-hands hands/build/ume/libfh_ume.so; do
+            ! ldd "$bin" | grep -q 'not found'
+          done
+          python3 -c 'from ctypes import CDLL; CDLL("./hands/build/ume/libfh_ume.so"); CDLL("./hands/build/mercury/libfh_mercury.so")'
+      - name: Package the payload
+        env:
+          GITHUB_REF_NAME: v${{ steps.version.outputs.version }}
+        run: bash scripts/package.sh dist
+      - name: Save native dependencies
+        if: github.ref_type == 'branch' && steps.native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809
+        with:
+          path: |
+            hands/build/ncnn-serial/*/install
+            hands/build/jsoncpp/install
+            hands/build/jsoncpp/src/jsoncpp-*/LICENSE
+            hands/build/mercury-deps/opencv
+            hands/models/student
+            hands/build/mercury-test-models
+            hands/build/ume-deps/umeframe-*
+            hands/build/ume-deps/ort-*
+          key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: payload
+          path: dist/
+          compression-level: 0
+          retention-days: 7
+
+  flatpak:
+    needs: binaries
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      VERSION: ${{ needs.binaries.outputs.version }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: payload
+          path: dist
+      - name: Install flatpak and the GNOME runtime
+        run: |
+          sudo add-apt-repository -y ppa:flatpak/stable
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive --arch=aarch64 flathub org.gnome.Platform//51
+      - name: Check the scripts
+        run: |
+          python3 -m py_compile flatpak/host.py flatpak/updater.py flatpak/settings.py
+          bash -n flatpak/build.sh
+          bash -n flatpak/stage-pages.sh
+      - name: Import the signing key
+        if: github.ref_type == 'tag'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -eu
+          [ -n "$GPG_PRIVATE_KEY" ] || { echo "GPG_PRIVATE_KEY is not set" >&2; exit 1; }
+          d="$RUNNER_TEMP/gnupg"
+          mkdir -p "$d"
+          chmod 700 "$d"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --homedir "$d" --batch --import
+          echo "FP_GPG_HOMEDIR=$d" >> "$GITHUB_ENV"
+      - name: Build the Flatpak
+        run: bash flatpak/build.sh --payload dist/framehands-aarch64.tar.gz --version "$VERSION" --out build/flatpak --bundle
+      - name: Check the Flatpak's contents
+        run: |
+          set -eu
+          files=build/flatpak/app/files
+          test -x "$files/bin/framehands-settings"
+          test -f "$files/lib/framehands-flatpak/host.py"
+          test -f "$files/lib/framehands/dashboard/framehands.vrmanifest"
+          test ! -e "$files/lib/framehands/install.sh"
+          test ! -e "$files/lib/framehands/uninstall.sh"
+          cmp flatpak/updater.py "$files/lib/framehands/scripts/framehands-updater.py"
+          test "$(cat "$files/lib/framehands/.framehands-release-tag")" = "v$VERSION"
+      - name: Pack the repository
+        run: tar -C build/flatpak -cf framehands-flatpak-repo.tar repo FrameHands.flatpak
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: flatpak-repo
+          path: framehands-flatpak-repo.tar
+          compression-level: 0
+          retention-days: 14
+      - name: Stage the repository for Pages
+        if: github.ref_type == 'tag'
+        env:
+          OWNER: ${{ github.repository_owner }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          bash flatpak/stage-pages.sh build/flatpak/repo "https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}" pages
+      - if: github.ref_type == 'tag'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+        with:
+          path: pages
+          include-hidden-files: true
+
+  pages:
+    if: github.ref_type == 'tag'
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+
+  verify-pages:
+    if: github.ref_type == 'tag'
+    needs: pages
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions: {}
+    steps:
+      - name: Install from the published repository
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -eu
+          sudo add-apt-repository -y ppa:flatpak/stable
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+          url=https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+          flatpak install --user -y --noninteractive --from "$url/io.github.syberphunk.FrameHands.flatpakref"
+          flatpak info --user io.github.syberphunk.FrameHands
+          commit=$(flatpak info --user --show-commit io.github.syberphunk.FrameHands)
+          curl -fsSL "$url/update.json" | python3 -c 'import json,sys; s=json.load(sys.stdin); sys.exit(0 if s["commit"]==sys.argv[1] else "update.json does not match the install")' "$commit"
