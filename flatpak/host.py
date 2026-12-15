@@ -379,7 +379,8 @@ def remove(purge_config, purge_models):
                 except OSError:
                     pass
         ctl("daemon-reload")
-        if active("steamvr.service"):
+        listed = not active("steamvr.service")
+        if not listed:
             run(str(root() / "dashboard/build/framehands-dashboard"), "--unregister")
         if os.access(VRPATHREG, os.X_OK):
             vrpathreg("removedriver", str(driver_path()))
@@ -387,9 +388,14 @@ def remove(purge_config, purge_models):
             shutil.rmtree(MODELS, ignore_errors=True)
         if purge_config:
             shutil.rmtree(CONFIG_DIR, ignore_errors=True)
+    if listed:
+        say("FrameHands is stopped and SteamVR no longer loads it. It stays in SteamVR's "
+            "Launch Application list until you start SteamVR and remove it again.")
+        return False
     say("FrameHands is removed from SteamVR.")
-    if removed_hook and active("steamvr.service"):
+    if removed_hook:
         say("Restart SteamVR when ready to unload the camera hook.")
+    return True
 
 
 def main(argv=None):
@@ -411,7 +417,8 @@ def main(argv=None):
         elif args.command == "refresh":
             refresh()
         elif args.command == "remove":
-            remove(args.config, args.models)
+            if not remove(args.config, args.models):
+                return 3
         elif args.command == "installation":
             print(installation_flag())
     except (Failure, OSError, subprocess.CalledProcessError) as exc:

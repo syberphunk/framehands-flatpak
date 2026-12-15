@@ -17,6 +17,8 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 APP_ID = "io.github.syberphunk.FrameHands"
+REMOVED = Path(GLib.get_user_config_dir()) / "removed"
+REMOVED_TITLE = "FrameHands is removed from SteamVR"
 UID = os.getuid()
 TRACKING_UNITS = ("framehands-camd.service", "framehands-track.service", "framehands-view.service",
                   "framehands-input.service")
@@ -54,7 +56,7 @@ def host_command(*argv):
             "PATH=/usr/local/bin:/usr/bin:/bin", f"HOME={Path.home()}", *argv]
 
 
-def host_run(*argv, timeout=600):
+def host_run(*argv, timeout=None):
     try:
         result = subprocess.run(host_command(*argv), text=True, capture_output=True, timeout=timeout)
     except FileNotFoundError as exc:
@@ -64,7 +66,7 @@ def host_run(*argv, timeout=600):
     return result.returncode, result.stdout, result.stderr
 
 
-def helper(*args, timeout=600):
+def helper(*args, timeout=None):
     return host_run("python3", str(host_files() / "lib/framehands-flatpak/host.py"), *args, timeout=timeout)
 
 
@@ -110,7 +112,11 @@ class Window(Adw.ApplicationWindow):
         self.add_css_class("framehands")
         self.set_default_size(1280, 720)
         self.state = None
-        self.busy = False
+        self.checking = False
+        self.reading = False
+        self.working = False
+        self.generation = 0
+        self.removal = None
         self.auto_setup_done = False
         self.setup_error = None
         self.primary_action = None
@@ -214,8 +220,9 @@ class Window(Adw.ApplicationWindow):
         self.remove_keep = big_button("Remove, keep my settings", lambda: self.remove(False),
                                       ("destructive-action",))
         page.append(self.remove_keep)
-        page.append(big_button("Remove, and delete my settings and downloaded models",
-                               lambda: self.remove(True), ("destructive-action",)))
+        self.remove_purge = big_button("Remove, and delete my settings and downloaded models",
+                                       lambda: self.remove(True), ("destructive-action",))
+        page.append(self.remove_purge)
         self.remove_cancel = big_button("Cancel", lambda: self.show_page("home"))
         page.append(self.remove_cancel)
         return page
@@ -234,21 +241,21 @@ class Window(Adw.ApplicationWindow):
         return False
 
     def tick(self):
-        if not self.busy and self.is_visible() and self.stack.get_visible_child_name() == "home":
+        if not self.working and self.is_visible() and self.stack.get_visible_child_name() == "home":
             self.refresh()
         return True
 
     def set_busy(self, busy, title=None, detail=""):
-        self.busy = busy
+        self.working = busy
+        self.generation += 1
         self.spinner.set_visible(busy)
         self.hero_icon.set_visible(not busy)
         if busy:
             self.primary.set_visible(False)
             self.hero_title.set_label(title or "Working")
             self.hero_detail.set_label(detail)
-        for widget in (self.remove_tile, self.remove_keep):
-            if busy:
-                widget.set_sensitive(False)
+        for widget in (self.remove_tile, self.remove_keep, self.remove_purge):
+            widget.set_sensitive(not busy)
 
     def hero(self, title, detail="", action=None, icon=APP_ID):
         self.hero_icon.set_from_icon_name(icon)
@@ -260,17 +267,23 @@ class Window(Adw.ApplicationWindow):
             self.primary.set_label(action[0])
 
     def run_primary(self):
-        if self.primary_action and not self.busy:
+        if self.primary_action and not self.working:
             self.primary_action[1]()
 
     def refresh(self):
-        if self.busy:
+        if self.checking or self.working:
             return
-        self.busy = True
-        in_thread(lambda: helper("status", timeout=60), self.show_status)
+        self.checking = True
+        generation = self.generation
+        in_thread(lambda: helper("status", timeout=60), lambda result: self.show_status(result, generation))
 
-    def show_status(self, result):
-        self.busy = False
+    def show_status(self, result, generation):
+        self.checking = False
+        if self.working:
+            return
+        if generation != self.generation:
+            self.refresh()
+            return
         code, out, err = result
         try:
             state = json.loads(out) if code == 0 else None
@@ -284,12 +297,14 @@ class Window(Adw.ApplicationWindow):
         setup = state["setup"]
         config = state["config"]
         self.version.set_label(f"Version {state['version'] or 'unknown'}")
-        if (setup in ("none", "stale") and not state["problems"] and not self.auto_setup_done):
+        if (setup in ("none", "stale") and not state["problems"] and not self.auto_setup_done
+                and not (setup == "none" and REMOVED.exists())):
             self.auto_setup_done = True
             self.setup()
             return
         self.remove_tile.set_sensitive(setup in ("ready", "stale"))
         self.remove_keep.set_sensitive(True)
+        self.remove_purge.set_sensitive(True)
         tracking = config.get("TRACKING", "0") != "0" and config.get("AUTO_START", "1") != "0"
         running = [unit for unit in TRACKING_UNITS if state["units"][unit]["active"]]
         if state["problems"]:
@@ -300,6 +315,9 @@ class Window(Adw.ApplicationWindow):
                       "\n".join(state["conflicts"]), ("Check again", self.refresh), "dialog-warning-symbolic")
         elif self.setup_error and setup != "ready":
             self.hero("Setup didn't finish", self.setup_error, ("Try again", self.setup), "dialog-warning-symbolic")
+        elif setup == "none" and REMOVED.exists():
+            self.hero(*(self.removal or ("FrameHands is removed from SteamVR", "", ("Set up again", self.setup))))
+            self.remove_tile.set_sensitive(self.removal is not None and self.removal[0] != REMOVED_TITLE)
         elif setup != "ready":
             self.hero("FrameHands isn't set up", "", ("Set up", self.setup))
         elif not state["steamvr"]:
@@ -315,6 +333,10 @@ class Window(Adw.ApplicationWindow):
             self.hero("Hand tracking is starting", "This takes a few seconds after SteamVR starts.")
 
     def setup(self):
+        if self.working:
+            return
+        REMOVED.unlink(missing_ok=True)
+        self.removal = None
         self.set_busy(True, "Setting up FrameHands", "Adding FrameHands to SteamVR. This can take a minute "
                                                      "the first time, while tracking models download.")
 
@@ -325,6 +347,8 @@ class Window(Adw.ApplicationWindow):
         in_thread(lambda: helper("setup"), done)
 
     def remove(self, purge):
+        if self.working:
+            return
         self.show_page("home")
         self.set_busy(True, "Removing FrameHands from SteamVR")
         args = ("remove", "--config", "--models") if purge else ("remove",)
@@ -332,22 +356,28 @@ class Window(Adw.ApplicationWindow):
         def done(result):
             self.set_busy(False)
             self.auto_setup_done = True
-            if result[0] == 0:
-                self.hero("FrameHands is removed from SteamVR", text_of(result)[:400], ("Set up again", self.setup))
-                self.remove_tile.set_sensitive(False)
+            if result[0] in (0, 3):
+                REMOVED.parent.mkdir(parents=True, exist_ok=True)
+                REMOVED.touch()
+                self.removal = ((REMOVED_TITLE, text_of(result)[:400], ("Set up again", self.setup))
+                                if result[0] == 0 else
+                                ("Start SteamVR to finish removing", text_of(result)[:400],
+                                 ("Remove again", lambda: self.remove(False)), "dialog-warning-symbolic"))
+                self.hero(*self.removal)
+                self.remove_tile.set_sensitive(result[0] == 3)
             else:
                 self.hero("Removing didn't finish", text_of(result)[-400:], ("Check again", self.refresh),
                           "dialog-warning-symbolic")
         in_thread(lambda: helper(*args), done)
 
     def show_output(self, args):
-        if self.busy:
+        if self.reading:
             return
-        self.busy = True
+        self.reading = True
         self.output.get_buffer().set_text("Working…")
 
         def done(result):
-            self.busy = False
+            self.reading = False
             self.output.get_buffer().set_text(text_of(result) or "No output.")
         in_thread(lambda: cli(*args), done)
 
