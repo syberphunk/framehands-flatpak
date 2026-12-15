@@ -12,6 +12,8 @@ import subprocess
 import sys
 import tempfile
 
+sys.dont_write_bytecode = True
+
 APP_ID = "io.github.syberphunk.FrameHands"
 HOME = Path.home()
 UID = os.getuid()
