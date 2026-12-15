@@ -273,7 +273,8 @@ def camera_hook_loaded():
         with (RUNTIME / "framehands-camera.loaded").open() as marker:
             pid = int(marker.readline(24))
         proc = Path("/proc") / str(pid)
-        return proc.stat().st_uid == UID and (proc / "comm").read_text().strip() == "XRService"
+        program = (proc / "cmdline").read_bytes().split(b"\0")[0].decode()
+        return proc.stat().st_uid == UID and Path(program).name == "XRService"
     except (OSError, ValueError):
         return False
 
