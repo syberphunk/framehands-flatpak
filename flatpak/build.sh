@@ -73,7 +73,6 @@ chmod 755 "$files/bin/framehands-settings"
 install -Dm644 "$here/$ID.desktop" "$files/share/applications/$ID.desktop"
 printf '#!/bin/sh\nexec python3 /app/lib/framehands-flatpak/settings.py --dashboard\n' > "$files/bin/framehands-dashboard"
 chmod 755 "$files/bin/framehands-dashboard"
-install -Dm644 "$here/$ID.Dashboard.desktop" "$files/share/applications/$ID.Dashboard.desktop"
 install -Dm644 "$here/$ID.svg" "$files/share/icons/hicolor/scalable/apps/$ID.svg"
 install -d "$files/share/metainfo"
 date=$(git -C "$root" log -1 --format=%cs 2>/dev/null || date -u +%F)

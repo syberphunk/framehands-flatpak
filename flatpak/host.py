@@ -31,6 +31,7 @@ FRAMETOP_UNITS = ("frametop-camd.service", "frametop-hands.service", "frametop-h
 OTHER_APP = HOME / ".local/share/framehands/app"
 OTHER_LINK = HOME / ".local/bin/framehands"
 OTHER_LAUNCHER = HOME / ".local/share/applications/framehands-dashboard.desktop"
+LAUNCHER = HOME / ".local/share/applications/framehands-flatpak.desktop"
 CONFIG_DIR = HOME / ".config/framehands"
 CONFIG = CONFIG_DIR / "config"
 MODELS = HOME / ".cache/framehands/models"
@@ -104,6 +105,23 @@ def driver_path():
 
 def helper_path():
     return app_dir() / "current/active/files/lib/framehands-flatpak/host.py"
+
+
+def launcher_text():
+    command = app_dir() / "current/active/files/bin/framehands-dashboard"
+    return (f"[Desktop Entry]\nType=Application\nName=FrameHands\nComment=Hand tracking controls\n"
+            f"TryExec={command}\nExec=/usr/bin/flatpak run {installation_flag()} --branch=stable --arch=aarch64 "
+            f"--command=framehands-dashboard {APP_ID}\nIcon={APP_ID}\nTerminal=false\nCategories=Utility;\n")
+
+
+def launcher_ours():
+    return LAUNCHER.is_file() and not LAUNCHER.is_symlink() and f"--command=framehands-dashboard {APP_ID}" in (
+        read_text(LAUNCHER) or "")
+
+
+def refresh_launchers():
+    if shutil.which("update-desktop-database"):
+        run("update-desktop-database", str(LAUNCHER.parent))
 
 
 def camera_library():
@@ -202,6 +220,8 @@ def conflicts():
         elif path.is_file() and path.stat().st_size and not ours(read_text(path)) \
                 and str(helper_path()) not in (read_text(path) or ""):
             found.append(f"{path} belongs to another FrameHands install.")
+    if (LAUNCHER.exists() or LAUNCHER.is_symlink()) and not launcher_ours():
+        found.append(f"{LAUNCHER} was not written by FrameHands Setup.")
     if DROPIN.is_symlink() or (DROPIN.exists() and not DROPIN.is_file()):
         found.append(f"{DROPIN} is not a FrameHands file.")
     elif DROPIN.is_file():
@@ -257,6 +277,8 @@ def setup_differences():
         differences.append(f"camera hook: {exc}")
     if not driver:
         differences.append("input driver")
+    if read_text(LAUNCHER) != launcher_text():
+        differences.append("launcher")
     return differences
 
 
@@ -369,6 +391,9 @@ def register():
     log(f"adddriver exit {result.returncode}")
     if result.returncode != 0:
         raise Failure(f"SteamVR driver registration failed: {(result.stderr or result.stdout).strip()}")
+    say("Adding FrameHands to the app list")
+    write_atomic(LAUNCHER, launcher_text())
+    refresh_launchers()
 
 
 def setup():
@@ -434,6 +459,9 @@ def remove(purge_config, purge_models):
                     DROPIN.parent.rmdir()
                 except OSError:
                     pass
+        if launcher_ours():
+            LAUNCHER.unlink()
+            refresh_launchers()
         ctl("daemon-reload")
         listed = not active("steamvr.service")
         if not listed:
