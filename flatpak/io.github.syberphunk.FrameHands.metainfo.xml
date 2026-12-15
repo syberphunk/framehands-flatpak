@@ -7,16 +7,20 @@
   <project_license>MIT AND CC-BY-NC-4.0</project_license>
   <description>
     <p>FrameHands tracks your hands with the Steam Frame's cameras and lets you point at and press
-    things in SteamVR without controllers. This app sets FrameHands up in SteamVR, turns hand
-    tracking on or off, and changes its settings.</p>
+    things in SteamVR without controllers. This app sets FrameHands up in SteamVR so hand tracking
+    starts whenever SteamVR starts, and lets you turn it off or change its settings.</p>
     <p>FrameHands runs alongside SteamVR on SteamOS, outside the app's sandbox, so setting it up
-    adds services, a SteamVR driver and a camera hook to your SteamOS user account. Use Remove in
-    the app before uninstalling it.</p>
+    adds services, a SteamVR driver and a camera hook to your SteamOS user account. Use Remove from
+    SteamVR in the app before uninstalling it.</p>
+    <p>FrameHands is made by Alistair Bishop as a fork of DeeJanuz's Frametop. This is an unofficial
+    package of it: the Flatpak and its settings app are by syberphunk.</p>
   </description>
   <launchable type="desktop-id">io.github.syberphunk.FrameHands.desktop</launchable>
-  <url type="homepage">https://github.com/syberphunk/framehands-flatpak</url>
-  <developer id="io.github.syberphunk">
-    <name>syberphunk</name>
+  <url type="homepage">https://github.com/AlistairBishop06/frametop-hands-only</url>
+  <url type="vcs-browser">https://github.com/syberphunk/framehands-flatpak</url>
+  <url type="bugtracker">https://github.com/syberphunk/framehands-flatpak/issues</url>
+  <developer>
+    <name>Alistair Bishop</name>
   </developer>
   <content_rating type="oars-1.1"/>
   <supports>
