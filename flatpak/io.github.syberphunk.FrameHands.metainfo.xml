@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.syberphunk.FrameHands</id>
+  <name>FrameHands</name>
+  <summary>Hand tracking for the Steam Frame</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT AND CC-BY-NC-4.0</project_license>
+  <description>
+    <p>FrameHands tracks your hands with the Steam Frame's cameras and lets you point at and press
+    things in SteamVR without controllers. This app sets FrameHands up in SteamVR, turns hand
+    tracking on or off, and changes its settings.</p>
+    <p>FrameHands runs alongside SteamVR on SteamOS, outside the app's sandbox, so setting it up
+    adds services, a SteamVR driver and a camera hook to your SteamOS user account. Use Remove in
+    the app before uninstalling it.</p>
+  </description>
+  <launchable type="desktop-id">io.github.syberphunk.FrameHands.desktop</launchable>
+  <url type="homepage">https://github.com/syberphunk/framehands-flatpak</url>
+  <developer id="io.github.syberphunk">
+    <name>syberphunk</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <supports>
+    <control>pointing</control>
+  </supports>
+  <releases>
+    <release version="@VERSION@" date="@DATE@"/>
+  </releases>
+</component>

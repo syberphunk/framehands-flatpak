@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=FrameHands
+Comment=Set up and adjust hand tracking for the Steam Frame
+Exec=framehands-settings
+Icon=io.github.syberphunk.FrameHands
+Terminal=false
+Categories=Settings;Utility;
+Keywords=hand tracking;Steam Frame;SteamVR;VR;
+StartupNotify=true
