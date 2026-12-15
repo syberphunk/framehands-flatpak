@@ -83,7 +83,8 @@ def in_thread(work, done):
 
 
 def label(text="", css=(), **props):
-    widget = Gtk.Label(label=text, wrap=True, xalign=0, **props)
+    props.setdefault("xalign", 0)
+    widget = Gtk.Label(label=text, wrap=True, **props)
     for name in css:
         widget.add_css_class(name)
     return widget
