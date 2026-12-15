@@ -44,6 +44,7 @@ files=$app/files
 lib=$files/lib/framehands
 mkdir -p "$lib" "$files/lib/framehands-flatpak" "$files/bin"
 tar -xzf "$payload" -C "$lib" --no-same-owner
+chmod 755 "$lib/framehands"
 rm -f "$lib/install.sh" "$lib/uninstall.sh"
 install -m755 "$here/updater.py" "$lib/scripts/framehands-updater.py"
 printf 'v%s\n' "$version" > "$lib/.framehands-release-tag"
