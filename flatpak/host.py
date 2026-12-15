@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 
@@ -36,11 +37,26 @@ MODELS = HOME / ".cache/framehands/models"
 STEAMVR_BIN = Path("/opt/steamvr/bin/linuxarm64")
 VRPATHREG = STEAMVR_BIN / "vrpathreg"
 VRPATHS = HOME / ".config/openvr/openvrpaths.vrpath"
+LOG = HOME / ".local/state/framehands-flatpak/host.log"
+LOG_LIMIT = 256 * 1024
+DIFFERENCES = []
 INSTALLATIONS = {HOME / ".local/share/flatpak": "--user", Path("/var/lib/flatpak"): "--system"}
 
 
 class Failure(Exception):
     pass
+
+
+def log(message):
+    try:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        if LOG.is_file() and LOG.stat().st_size > LOG_LIMIT:
+            kept = LOG.read_bytes()[-LOG_LIMIT // 2:]
+            LOG.write_bytes(kept[kept.find(b"\n") + 1:])
+        with LOG.open("a") as stream:
+            stream.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} [{os.getpid()}] {message}\n")
+    except OSError:
+        pass
 
 
 def session_environment():
@@ -222,20 +238,34 @@ def expected_dropin():
     return hook.dropin(root(), environment)
 
 
-def setup_state():
+def setup_differences():
     units = expected_units()
     present = [unit for unit in MANAGED_UNITS if ours(read_text(UNITS_DIR / unit))]
     hook_present = DROPIN.is_file() and str(camera_library()) in (read_text(DROPIN) or "")
     driver = os.path.normpath(driver_path()) in map(os.path.normpath, registered_drivers())
     if not present and not hook_present and not driver:
-        return "none"
-    matches = all(read_text(UNITS_DIR / unit) == text for unit, text in units.items())
-    matches = matches and read_text(UNITS_DIR / OWN_UNIT) == own_unit() and enabled(OWN_UNIT)
+        return None
+    differences = [unit for unit, text in units.items() if read_text(UNITS_DIR / unit) != text]
+    if read_text(UNITS_DIR / OWN_UNIT) != own_unit():
+        differences.append(OWN_UNIT)
+    elif not enabled(OWN_UNIT):
+        differences.append(f"{OWN_UNIT} disabled")
     try:
-        hook_matches = read_text(DROPIN) == expected_dropin()
-    except (OSError, ValueError, subprocess.CalledProcessError):
-        hook_matches = False
-    return "ready" if matches and hook_matches and driver else "stale"
+        if read_text(DROPIN) != expected_dropin():
+            differences.append("camera hook")
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        differences.append(f"camera hook: {exc}")
+    if not driver:
+        differences.append("input driver")
+    return differences
+
+
+def setup_state():
+    differences = setup_differences()
+    DIFFERENCES[:] = differences or []
+    if differences is None:
+        return "none"
+    return "stale" if differences else "ready"
 
 
 def camera_hook_loaded():
@@ -266,7 +296,28 @@ def status():
     report["camera_hook"] = camera_hook_loaded() if steamvr else False
     report["units"] = {unit: {"active": active(unit), "enabled": enabled(unit)} for unit in MANAGED_UNITS}
     report["config"] = read_config() if CONFIG.is_file() else {}
+    log_status(report)
     return report
+
+
+def steamvr_started():
+    result = ctl("show", "--property=ActiveEnterTimestamp,NRestarts,MainPID", "steamvr.service")
+    return " ".join(result.stdout.split())
+
+
+def log_status(report):
+    running = [unit.removeprefix("framehands-").removesuffix(".service")
+               for unit, state in report["units"].items() if state["active"]]
+    summary = (f"status setup={report['setup']} steamvr={report['steamvr']} hook={report['camera_hook']} "
+               f"running={','.join(running) or '-'} problems={len(report['problems'])} "
+               f"conflicts={len(report['conflicts'])} differs={','.join(DIFFERENCES) or '-'} {steamvr_started()}")
+    last = LOG.with_name("last-status")
+    if read_text(last) != summary:
+        log(summary)
+        try:
+            last.write_text(summary)
+        except OSError:
+            pass
 
 
 class Lock:
@@ -299,6 +350,7 @@ def cli(*args, check=False):
 
 
 def say(message):
+    log(message)
     print(message, flush=True)
 
 
@@ -313,6 +365,7 @@ def register():
     ctl("enable", OWN_UNIT, check=True)
     say("Registering the SteamVR input driver")
     result = vrpathreg("adddriver", str(driver_path()))
+    log(f"adddriver exit {result.returncode}")
     if result.returncode != 0:
         raise Failure(f"SteamVR driver registration failed: {(result.stderr or result.stdout).strip()}")
 
@@ -338,6 +391,7 @@ def setup():
         register()
         say("Applying FrameHands settings")
         result = cli("sync")
+        log(f"sync exit {result.returncode} {(result.stderr or result.stdout).strip()[-300:]}")
         if result.returncode != 0:
             raise Failure((result.stderr or result.stdout).strip() or "framehands sync failed")
         running = [unit for unit in MANAGED_UNITS if active(unit)]
@@ -354,6 +408,7 @@ def refresh():
     with Lock():
         if conflicts() or setup_state() != "stale":
             return
+        log("refresh rewrites the setup")
         register()
 
 
@@ -381,20 +436,24 @@ def remove(purge_config, purge_models):
         ctl("daemon-reload")
         listed = not active("steamvr.service")
         if not listed:
-            run(str(root() / "dashboard/build/framehands-dashboard"), "--unregister")
+            result = run(str(root() / "dashboard/build/framehands-dashboard"), "--unregister")
+            log(f"unregister exit {result.returncode}")
         if os.access(VRPATHREG, os.X_OK):
-            vrpathreg("removedriver", str(driver_path()))
+            result = vrpathreg("removedriver", str(driver_path()))
+            log(f"removedriver exit {result.returncode}")
         if purge_models:
             shutil.rmtree(MODELS, ignore_errors=True)
         if purge_config:
             shutil.rmtree(CONFIG_DIR, ignore_errors=True)
+    if purge_config:
+        shutil.rmtree(LOG.parent, ignore_errors=True)
     if listed:
-        say("FrameHands is stopped and SteamVR no longer loads it. It stays in SteamVR's "
-            "Launch Application list until you start SteamVR and remove it again.")
+        print("FrameHands is stopped and SteamVR no longer loads it. It stays in SteamVR's "
+              "Launch Application list until you start SteamVR and remove it again.")
         return False
-    say("FrameHands is removed from SteamVR.")
+    print("FrameHands is removed from SteamVR.")
     if removed_hook:
-        say("Restart SteamVR when ready to unload the camera hook.")
+        print("Restart SteamVR when ready to unload the camera hook.")
     return True
 
 
@@ -410,6 +469,8 @@ def main(argv=None):
     commands.add_parser("installation")
     args = parser.parse_args(argv)
     try:
+        if args.command not in ("status", "installation"):
+            log(f"{args.command} {release_tag() or 'unknown'} from {helper_path()}")
         if args.command == "status":
             print(json.dumps(status()))
         elif args.command == "setup":
@@ -424,6 +485,7 @@ def main(argv=None):
     except (Failure, OSError, subprocess.CalledProcessError) as exc:
         detail = exc.stderr.strip() if isinstance(exc, subprocess.CalledProcessError) and exc.stderr else exc
         print(f"framehands: {detail}", file=sys.stderr)
+        log(f"{args.command} failed: {detail}")
         return 1
     return 0
 
