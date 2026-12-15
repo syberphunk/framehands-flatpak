@@ -25,6 +25,7 @@ MARKER = "# Managed by FrameHands camera hook"
 MANAGED_UNITS = ("framehands-camd.service", "framehands-track.service", "framehands-view.service",
                  "framehands-input.service", "framehands-dashboard.service", "framehands-watchdog.service",
                  "framehands-game-monitor.service")
+DASHBOARD_UNIT = "framehands-dashboard.service"
 OWN_UNIT = "framehands-flatpak.service"
 FRAMETOP_UNITS = ("frametop-camd.service", "frametop-hands.service", "frametop-handview.service",
                   "frametop-pointer.service")
@@ -277,6 +278,8 @@ def setup_differences():
         differences.append(f"camera hook: {exc}")
     if not driver:
         differences.append("input driver")
+    if not enabled(DASHBOARD_UNIT):
+        differences.append(f"{DASHBOARD_UNIT} disabled")
     if read_text(LAUNCHER) != launcher_text():
         differences.append("launcher")
     return differences
@@ -396,6 +399,17 @@ def register():
     refresh_launchers()
 
 
+def apply_settings():
+    say("Applying FrameHands settings")
+    result = cli("sync")
+    log(f"sync exit {result.returncode} {(result.stderr or result.stdout).strip()[-300:]}")
+    if result.returncode != 0:
+        raise Failure((result.stderr or result.stdout).strip() or "framehands sync failed")
+    running = [unit for unit in MANAGED_UNITS if active(unit)]
+    if running:
+        ctl("try-restart", *running)
+
+
 def setup():
     problems = preconditions()
     if problems:
@@ -415,14 +429,7 @@ def setup():
             if run(sys.executable, str(fetcher)).returncode != 0:
                 say("Mercury tracking models are unavailable. Set up again later to retry.")
         register()
-        say("Applying FrameHands settings")
-        result = cli("sync")
-        log(f"sync exit {result.returncode} {(result.stderr or result.stdout).strip()[-300:]}")
-        if result.returncode != 0:
-            raise Failure((result.stderr or result.stdout).strip() or "framehands sync failed")
-        running = [unit for unit in MANAGED_UNITS if active(unit)]
-        if running:
-            ctl("try-restart", *running)
+        apply_settings()
     if active("steamvr.service") and not camera_hook_loaded():
         say("Restart SteamVR when ready to load the camera hook and input driver.")
     say("FrameHands is set up.")
@@ -436,6 +443,7 @@ def refresh():
             return
         log("refresh rewrites the setup")
         register()
+        apply_settings()
 
 
 def remove(purge_config, purge_models):
