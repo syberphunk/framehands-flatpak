@@ -105,7 +105,7 @@ def text_of(result):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
-        super().__init__(application=app, title="FrameHands")
+        super().__init__(application=app, title="FrameHands Setup")
         self.add_css_class("framehands")
         self.set_default_size(1280, 720)
         self.state = None

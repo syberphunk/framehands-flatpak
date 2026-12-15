@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=FrameHands
+Name=FrameHands Setup
 Comment=Add FrameHands hand tracking to SteamVR
 Exec=framehands-settings
 Icon=io.github.syberphunk.FrameHands
