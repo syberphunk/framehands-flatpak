@@ -18,22 +18,21 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 APP_ID = "io.github.syberphunk.FrameHands"
 UID = os.getuid()
-INTERACTION = (("aim", "Laser pointer"), ("touch", "Direct touch"), ("gaze", "Eye gaze"))
-PERFORMANCE = (("quality", "Best tracking"), ("balanced", "Balanced"), ("power", "Battery saver"))
 TRACKING_UNITS = ("framehands-camd.service", "framehands-track.service", "framehands-view.service",
                   "framehands-input.service")
+OPEN_DASHBOARD = "open FrameHands from + → Launch Application in SteamVR"
 
 CSS = """
 window.framehands { font-size: 20px; }
 .hero { padding: 40px; border-radius: 28px; background: alpha(@window_fg_color, 0.05); }
 .hero-title { font-size: 36px; font-weight: 800; }
 .hero-detail { font-size: 21px; opacity: 0.8; }
-.section { font-size: 18px; font-weight: 700; opacity: 0.7; margin-top: 6px; }
+.step { font-size: 22px; }
+.step-number { font-size: 22px; font-weight: 800; min-width: 52px; min-height: 52px; border-radius: 26px;
+               background: alpha(@accent_bg_color, 0.35); }
 .tile { min-height: 92px; padding: 14px 22px; border-radius: 18px; }
 .tile .tile-title { font-size: 22px; font-weight: 700; }
 .tile .tile-value { font-size: 18px; opacity: 0.8; }
-.tile:checked .tile-value { opacity: 1; }
-.segment { min-height: 76px; font-size: 21px; font-weight: 700; border-radius: 18px; }
 .big { min-height: 76px; padding: 0 32px; font-size: 22px; font-weight: 700; border-radius: 18px; }
 button:focus-visible { outline: 5px solid @accent_color; outline-offset: 4px; }
 .output { font-size: 17px; }
@@ -104,38 +103,6 @@ def text_of(result):
     return (out + ("\n" + err if err else "")).strip()
 
 
-class Toggle(Gtk.ToggleButton):
-    def __init__(self, title, on_text, off_text):
-        super().__init__(hexpand=True)
-        self.add_css_class("tile")
-        self.on_text, self.off_text = on_text, off_text
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
-        box.append(label(title, ("tile-title",)))
-        self.value = label("", ("tile-value",))
-        box.append(self.value)
-        self.set_child(box)
-        self.connect("notify::active", lambda *_: self.value.set_label(on_text if self.get_active() else off_text))
-
-
-class Choice(Gtk.Box):
-    def __init__(self, choices, on_pick):
-        super().__init__(spacing=12, homogeneous=True)
-        self.choices = choices
-        self.buttons = []
-        group = None
-        for value, text in choices:
-            button = Gtk.ToggleButton(label=text, group=group)
-            button.add_css_class("segment")
-            button.connect("toggled", lambda b, v=value: b.get_active() and on_pick(v))
-            group = group or button
-            self.buttons.append(button)
-            self.append(button)
-
-    def select(self, value):
-        values = [v for v, _ in self.choices]
-        self.buttons[values.index(value) if value in values else 0].set_active(True)
-
-
 class Window(Adw.ApplicationWindow):
     def __init__(self, app):
         super().__init__(application=app, title="FrameHands")
@@ -143,7 +110,6 @@ class Window(Adw.ApplicationWindow):
         self.set_default_size(1280, 720)
         self.state = None
         self.busy = False
-        self.loading = False
         self.auto_setup_done = False
         self.setup_error = None
         self.primary_action = None
@@ -178,46 +144,41 @@ class Window(Adw.ApplicationWindow):
             hero.append(widget)
         page.append(hero)
 
-        grid = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14, hexpand=True)
-        self.tracking = Toggle("Hand tracking", "On. Starts with SteamVR", "Off")
-        self.render = Toggle("Show hands", "Drawn in VR", "Hidden")
-        self.games = Toggle("Pause during games", "Paused while a game runs", "Always tracking")
-        self.recover = Toggle("Recover automatically", "Restarts tracking if it stalls", "Off")
-        self.debug = Toggle("Debug logging", "Writing extra detail", "Off")
-        self.toggles = {self.tracking: "TRACKING", self.render: "RENDER", self.games: "PAUSE_IN_GAMES",
-                        self.recover: "AUTO_RECOVER", self.debug: "DEBUG"}
-        for toggle, key in self.toggles.items():
-            toggle.connect("toggled", self.toggle_changed, key)
-        self.interaction = Choice(INTERACTION, lambda v: self.change("HANDS_INTERACTION_MODE", v))
-        self.performance = Choice(PERFORMANCE, lambda v: self.change("PERFORMANCE", v))
+        side = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, hexpand=True)
+        side.append(label("Getting started", ("hero-title",)))
+        for number, text in enumerate((
+                "This app adds FrameHands to SteamVR. It does this by itself when you open it.",
+                "Start or restart SteamVR so it loads FrameHands.",
+                "In SteamVR, open FrameHands from + → Launch Application. Its tour turns on hand tracking "
+                "and shows you how to use it. Keep a controller nearby.",
+                "Change how FrameHands works from that same dashboard whenever you like."), 1):
+            row = Gtk.Box(spacing=18)
+            badge = label(str(number), ("step-number",), xalign=0.5, valign=Gtk.Align.START)
+            badge.set_wrap(False)
+            row.append(badge)
+            row.append(label(text, ("step",), hexpand=True))
+            side.append(row)
+        side.append(Gtk.Box(vexpand=True))
 
-        def pair(a, b):
-            row = Gtk.Box(spacing=14, homogeneous=True)
-            row.append(a)
-            row.append(b)
-            return row
+        def tile(title, detail, on_click):
+            button = Gtk.Button(hexpand=True)
+            button.add_css_class("tile")
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
+            box.append(label(title, ("tile-title",)))
+            box.append(label(detail, ("tile-value",)))
+            button.set_child(box)
+            button.connect("clicked", lambda *_: on_click())
+            return button
 
-        self.options = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        for widget in (pair(self.tracking, self.render), label("Point and press with", ("section",)),
-                       self.interaction, label("Tracking", ("section",)), self.performance,
-                       pair(self.games, self.recover)):
-            self.options.append(widget)
-        grid.append(self.options)
-
-        troubleshoot = Gtk.Button(hexpand=True)
-        troubleshoot.add_css_class("tile")
-        troubleshoot.set_child(label("Troubleshooting", ("tile-title",)))
-        troubleshoot.connect("clicked", lambda *_: self.show_page("troubleshooting"))
-        self.remove_tile = Gtk.Button(hexpand=True)
-        self.remove_tile.add_css_class("tile")
-        self.remove_tile.set_child(label("Remove from SteamVR", ("tile-title",)))
-        self.remove_tile.connect("clicked", lambda *_: self.show_page("remove"))
-        extra = Gtk.Box(spacing=14, homogeneous=True)
-        for widget in (self.debug, troubleshoot, self.remove_tile):
-            extra.append(widget)
-        grid.append(extra)
-
-        page.append(Gtk.ScrolledWindow(child=grid, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER))
+        self.troubleshoot_tile = tile("Troubleshooting", "Check for problems and read logs",
+                                      lambda: self.show_page("troubleshooting"))
+        self.remove_tile = tile("Remove from SteamVR", "Do this before uninstalling",
+                                lambda: self.show_page("remove"))
+        tiles = Gtk.Box(spacing=14, homogeneous=True)
+        tiles.append(self.troubleshoot_tile)
+        tiles.append(self.remove_tile)
+        side.append(tiles)
+        page.append(side)
         return page
 
     def build_troubleshooting(self):
@@ -260,7 +221,7 @@ class Window(Adw.ApplicationWindow):
 
     def show_page(self, name):
         self.stack.set_visible_child_name(name)
-        focus = {"home": self.primary if self.primary.get_visible() else self.tracking,
+        focus = {"home": self.primary if self.primary.get_visible() else self.troubleshoot_tile,
                  "remove": self.remove_cancel}.get(name)
         if focus is not None:
             focus.grab_focus()
@@ -284,7 +245,7 @@ class Window(Adw.ApplicationWindow):
             self.primary.set_visible(False)
             self.hero_title.set_label(title or "Working")
             self.hero_detail.set_label(detail)
-        for widget in (self.options, self.remove_tile, self.remove_keep):
+        for widget in (self.remove_tile, self.remove_keep):
             if busy:
                 widget.set_sensitive(False)
 
@@ -317,7 +278,6 @@ class Window(Adw.ApplicationWindow):
         if state is None:
             self.hero("FrameHands could not check the headset", (err or out).strip()[:400],
                       ("Check again", self.refresh), "dialog-warning-symbolic")
-            self.options.set_sensitive(False)
             return
         self.state = state
         setup = state["setup"]
@@ -327,8 +287,9 @@ class Window(Adw.ApplicationWindow):
             self.auto_setup_done = True
             self.setup()
             return
-        self.update_options(state)
-        tracking = config.get("TRACKING", "1") != "0" and config.get("AUTO_START", "1") != "0"
+        self.remove_tile.set_sensitive(setup in ("ready", "stale"))
+        self.remove_keep.set_sensitive(True)
+        tracking = config.get("TRACKING", "0") != "0" and config.get("AUTO_START", "1") != "0"
         running = [unit for unit in TRACKING_UNITS if state["units"][unit]["active"]]
         if state["problems"]:
             self.hero("FrameHands can't run here", "\n".join(state["problems"]),
@@ -339,59 +300,18 @@ class Window(Adw.ApplicationWindow):
         elif self.setup_error and setup != "ready":
             self.hero("Setup didn't finish", self.setup_error, ("Try again", self.setup), "dialog-warning-symbolic")
         elif setup != "ready":
-            self.hero("FrameHands needs setting up", "", ("Set up", self.setup))
-        elif not tracking:
-            self.hero("Hand tracking is off", "Turn it on and FrameHands starts with SteamVR.",
-                      ("Turn on", lambda: self.change("TRACKING", "1")))
+            self.hero("FrameHands isn't set up", "", ("Set up", self.setup))
         elif not state["steamvr"]:
-            self.hero("Ready", "Hand tracking starts when SteamVR starts.")
+            self.hero("FrameHands is set up", f"Start SteamVR, then {OPEN_DASHBOARD}.")
         elif not state["camera_hook"]:
-            self.hero("Restart SteamVR to start hand tracking",
-                      "FrameHands is set up. SteamVR loads it the next time it starts, so restart SteamVR "
-                      "when you are ready.")
+            self.hero("Restart SteamVR to finish",
+                      f"FrameHands is set up. Restart SteamVR when you are ready, then {OPEN_DASHBOARD}.")
+        elif not tracking:
+            self.hero("FrameHands is ready", f"To turn on hand tracking, {OPEN_DASHBOARD}.")
         elif running:
-            self.hero("Hand tracking is on", "Your hands are being tracked.")
+            self.hero("Hand tracking is on", f"To change how it works, {OPEN_DASHBOARD}.")
         else:
             self.hero("Hand tracking is starting", "This takes a few seconds after SteamVR starts.")
-
-    def update_options(self, state):
-        ready = state["setup"] == "ready" and not state["conflicts"]
-        config = state["config"]
-        self.options.set_sensitive(ready)
-        self.debug.set_sensitive(ready)
-        self.remove_tile.set_sensitive(state["setup"] in ("ready", "stale"))
-        self.remove_keep.set_sensitive(True)
-        self.loading = True
-        try:
-            self.tracking.set_active(config.get("TRACKING", "1") != "0" and config.get("AUTO_START", "1") != "0")
-            self.render.set_active(config.get("RENDER", "1") != "0")
-            self.games.set_active(config.get("PAUSE_IN_GAMES", "0") == "1")
-            self.recover.set_active(config.get("AUTO_RECOVER", "1") != "0")
-            self.debug.set_active(config.get("DEBUG", "0") == "1")
-            for toggle in self.toggles:
-                toggle.value.set_label(toggle.on_text if toggle.get_active() else toggle.off_text)
-            self.interaction.select(config.get("HANDS_INTERACTION_MODE", "aim"))
-            self.performance.select(config.get("PERFORMANCE", "quality"))
-        finally:
-            self.loading = False
-
-    def change(self, key, value):
-        if self.loading or self.busy:
-            return
-        self.set_busy(True, "Saving")
-
-        def done(result):
-            self.set_busy(False)
-            if result[0] != 0:
-                self.hero("That change didn't work", text_of(result)[:400], ("Check again", self.refresh),
-                          "dialog-warning-symbolic")
-                return
-            self.refresh()
-        in_thread(lambda: helper("set", key, value, timeout=120), done)
-
-    def toggle_changed(self, toggle, key):
-        if not self.loading:
-            self.change(key, "1" if toggle.get_active() else "0")
 
     def setup(self):
         self.set_busy(True, "Setting up FrameHands", "Adding FrameHands to SteamVR. This can take a minute "
@@ -413,7 +333,6 @@ class Window(Adw.ApplicationWindow):
             self.auto_setup_done = True
             if result[0] == 0:
                 self.hero("FrameHands is removed from SteamVR", text_of(result)[:400], ("Set up again", self.setup))
-                self.options.set_sensitive(False)
                 self.remove_tile.set_sensitive(False)
             else:
                 self.hero("Removing didn't finish", text_of(result)[-400:], ("Check again", self.refresh),

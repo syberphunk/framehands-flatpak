@@ -7,8 +7,9 @@
   <project_license>MIT AND CC-BY-NC-4.0</project_license>
   <description>
     <p>FrameHands tracks your hands with the Steam Frame's cameras and lets you point at and press
-    things in SteamVR without controllers. This app sets FrameHands up in SteamVR so hand tracking
-    starts whenever SteamVR starts, and lets you turn it off or change its settings.</p>
+    things in SteamVR without controllers. Open this app once and it adds FrameHands to SteamVR.
+    Then restart SteamVR and open FrameHands from + → Launch Application: its tour turns on hand
+    tracking and shows you how to use it, and that is where you change its settings.</p>
     <p>FrameHands runs alongside SteamVR on SteamOS, outside the app's sandbox, so setting it up
     adds services, a SteamVR driver and a camera hook to your SteamOS user account. Use Remove from
     SteamVR in the app before uninstalling it.</p>
