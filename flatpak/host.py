@@ -22,6 +22,7 @@ MARKER = "# Managed by FrameHands camera hook"
 MANAGED_UNITS = ("framehands-camd.service", "framehands-track.service", "framehands-view.service",
                  "framehands-input.service", "framehands-dashboard.service", "framehands-watchdog.service",
                  "framehands-game-monitor.service")
+OWN_UNIT = "framehands-flatpak.service"
 FRAMETOP_UNITS = ("frametop-camd.service", "frametop-hands.service", "frametop-handview.service",
                   "frametop-pointer.service")
 OTHER_APP = HOME / ".local/share/framehands/app"
@@ -81,6 +82,10 @@ def root():
 
 def driver_path():
     return root() / "pointer/driver/fh_pointer"
+
+
+def helper_path():
+    return app_dir() / "current/active/files/lib/framehands-flatpak/host.py"
 
 
 def camera_library():
@@ -172,11 +177,12 @@ def conflicts():
         found.append(f"{OTHER_LINK} belongs to a FrameHands install outside the Flatpak.")
     if OTHER_LAUNCHER.exists():
         found.append(f"{OTHER_LAUNCHER} belongs to a FrameHands install outside the Flatpak.")
-    for unit in MANAGED_UNITS:
+    for unit in (*MANAGED_UNITS, OWN_UNIT):
         path = UNITS_DIR / unit
         if path.is_symlink() or (path.exists() and not path.is_file()):
             found.append(f"{path} is not a FrameHands unit file.")
-        elif path.is_file() and path.stat().st_size and not ours(read_text(path)):
+        elif path.is_file() and path.stat().st_size and not ours(read_text(path)) \
+                and str(helper_path()) not in (read_text(path) or ""):
             found.append(f"{path} belongs to another FrameHands install.")
     if DROPIN.is_symlink() or (DROPIN.exists() and not DROPIN.is_file()):
         found.append(f"{DROPIN} is not a FrameHands file.")
@@ -201,6 +207,13 @@ def expected_units():
             for unit in MANAGED_UNITS}
 
 
+def own_unit():
+    return (f"[Unit]\nDescription=Keep FrameHands set up after Flatpak updates\nPartOf=steamvr.service\n"
+            f"ConditionPathExists={helper_path()}\n\n"
+            f"[Service]\nType=oneshot\nExecStart=/usr/bin/python3 {helper_path()} refresh\n\n"
+            f"[Install]\nWantedBy=steamvr.service\n")
+
+
 def expected_dropin():
     hook = load("framehands_camera_hook", root() / "scripts/camera-hook.py")
     environment = ctl("show", "--property=Environment", "--value", "steamvr.service", check=True).stdout
@@ -215,6 +228,7 @@ def setup_state():
     if not present and not hook_present and not driver:
         return "none"
     matches = all(read_text(UNITS_DIR / unit) == text for unit, text in units.items())
+    matches = matches and read_text(UNITS_DIR / OWN_UNIT) == own_unit() and enabled(OWN_UNIT)
     try:
         hook_matches = read_text(DROPIN) == expected_dropin()
     except (OSError, ValueError, subprocess.CalledProcessError):
@@ -286,6 +300,21 @@ def say(message):
     print(message, flush=True)
 
 
+def register():
+    say("Writing the SteamVR camera hook")
+    write_atomic(DROPIN, expected_dropin())
+    say("Writing the FrameHands services")
+    for unit, text in expected_units().items():
+        write_atomic(UNITS_DIR / unit, text)
+    write_atomic(UNITS_DIR / OWN_UNIT, own_unit())
+    ctl("daemon-reload", check=True)
+    ctl("enable", OWN_UNIT, check=True)
+    say("Registering the SteamVR input driver")
+    result = vrpathreg("adddriver", str(driver_path()))
+    if result.returncode != 0:
+        raise Failure(f"SteamVR driver registration failed: {(result.stderr or result.stdout).strip()}")
+
+
 def setup():
     problems = preconditions()
     if problems:
@@ -296,24 +325,17 @@ def setup():
             raise Failure("\n".join(found))
         CONFIG_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         CONFIG_DIR.chmod(0o700)
-        if not CONFIG.exists():
+        first = not CONFIG.exists()
+        if first:
             say("Creating FrameHands settings")
             write_atomic(CONFIG, (root() / "config/default.conf").read_text(), 0o600)
+            load("framehands_cli", root() / "framehands").set_configs({"TRACKING": "1", "AUTO_START": "1"})
         fetcher = root() / "hands/mercury/fetch-models.py"
         if fetcher.is_file() and run(sys.executable, str(fetcher), "--check").returncode != 0:
             say("Downloading Mercury tracking models")
             if run(sys.executable, str(fetcher)).returncode != 0:
                 say("Mercury tracking models are unavailable. Set up again later to retry.")
-        say("Writing the SteamVR camera hook")
-        write_atomic(DROPIN, expected_dropin())
-        say("Writing the FrameHands services")
-        for unit, text in expected_units().items():
-            write_atomic(UNITS_DIR / unit, text)
-        ctl("daemon-reload", check=True)
-        say("Registering the SteamVR input driver")
-        result = vrpathreg("adddriver", str(driver_path()))
-        if result.returncode != 0:
-            raise Failure(f"SteamVR driver registration failed: {(result.stderr or result.stdout).strip()}")
+        register()
         say("Applying FrameHands settings")
         result = cli("sync")
         if result.returncode != 0:
@@ -321,13 +343,28 @@ def setup():
         running = [unit for unit in MANAGED_UNITS if active(unit)]
         if running:
             ctl("try-restart", *running)
+        elif first and active("steamvr.service") and camera_hook_loaded():
+            cli("enable")
     if active("steamvr.service") and not camera_hook_loaded():
         say("Restart SteamVR when ready to load the camera hook and input driver.")
     say("FrameHands is set up.")
 
 
+def refresh():
+    if preconditions() or not CONFIG.is_file():
+        return
+    with Lock():
+        if conflicts() or setup_state() != "stale":
+            return
+        register()
+
+
 def remove(purge_config, purge_models):
     with Lock():
+        own = UNITS_DIR / OWN_UNIT
+        if own.is_file() and str(helper_path()) in (read_text(own) or ""):
+            ctl("disable", OWN_UNIT)
+            own.unlink(missing_ok=True)
         for unit in reversed(MANAGED_UNITS):
             path = UNITS_DIR / unit
             if path.is_file() and ours(read_text(path)):
@@ -390,6 +427,7 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status")
     commands.add_parser("setup")
+    commands.add_parser("refresh")
     removal = commands.add_parser("remove")
     removal.add_argument("--config", action="store_true")
     removal.add_argument("--models", action="store_true")
@@ -403,6 +441,8 @@ def main(argv=None):
             print(json.dumps(status()))
         elif args.command == "setup":
             setup()
+        elif args.command == "refresh":
+            refresh()
         elif args.command == "remove":
             remove(args.config, args.models)
         elif args.command == "set":
