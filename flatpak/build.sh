@@ -9,14 +9,15 @@ RUNTIME_BRANCH=51
 BRANCH=stable
 FLATHUB=https://dl.flathub.org/repo/flathub.flatpakrepo
 
-usage() { echo "usage: flatpak/build.sh --payload framehands-aarch64.tar.gz --version VERSION [--out DIR] [--bundle]" >&2; exit 2; }
-payload= version= out=$root/build/flatpak bundle=0
+usage() { echo "usage: flatpak/build.sh --payload framehands-aarch64.tar.gz --version VERSION [--out DIR] [--bundle [--repo-url URL]]" >&2; exit 2; }
+payload= version= out=$root/build/flatpak bundle=0 repo_url=
 while [ $# -gt 0 ]; do
   case $1 in
     --payload) payload=${2:-}; shift ;;
     --version) version=${2:-}; shift ;;
     --out) out=${2:-}; shift ;;
     --bundle) bundle=1 ;;
+    --repo-url) repo_url=${2:-}; shift ;;
     *) usage ;;
   esac
   shift
@@ -94,6 +95,8 @@ flatpak build-export --disable-sandbox --arch=aarch64 --timestamp="$stamp" "${si
   --subject="FrameHands $version ($commit)" "$repo" "$app" "$BRANCH"
 flatpak build-update-repo "${sign[@]}" "$repo" >/dev/null
 if [ "$bundle" = 1 ]; then
-  flatpak build-bundle --arch=aarch64 --runtime-repo="$FLATHUB" "$repo" "$out/FrameHands.flatpak" "$ID" "$BRANCH"
+  origin=()
+  [ -z "$repo_url" ] || origin=(--repo-url="$repo_url" --gpg-keys="$here/signing-key.asc")
+  flatpak build-bundle --arch=aarch64 --runtime-repo="$FLATHUB" "${origin[@]}" "$repo" "$out/FrameHands.flatpak" "$ID" "$BRANCH"
 fi
 echo "$repo"

@@ -22,6 +22,8 @@ Then:
 
 All FrameHands settings are in FrameHands itself, in SteamVR.
 
+To install from a file instead, download `FrameHands.flatpak` from the [latest release](https://github.com/syberphunk/framehands-flatpak/releases/latest) and run `flatpak install --user FrameHands.flatpak` in Konsole, then follow the same steps. It updates from the same signed repository.
+
 ## Update
 
 Update with Discover or `flatpak update`.

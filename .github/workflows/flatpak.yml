@@ -142,7 +142,11 @@ jobs:
           printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --homedir "$d" --batch --import
           echo "FP_GPG_HOMEDIR=$d" >> "$GITHUB_ENV"
       - name: Build the Flatpak
-        run: bash flatpak/build.sh --payload dist/framehands-aarch64.tar.gz --version "$VERSION" --out build/flatpak --bundle
+        env:
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          bash flatpak/build.sh --payload dist/framehands-aarch64.tar.gz --version "$VERSION" --out build/flatpak \
+            --bundle --repo-url "https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}"
       - name: Check the Flatpak's contents
         run: |
           set -eu
@@ -175,6 +179,30 @@ jobs:
         with:
           path: pages
           include-hidden-files: true
+
+  bundle:
+    if: github.ref_type == 'tag'
+    needs: flatpak
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: flatpak-repo
+      - name: Unpack the bundle
+        run: tar -xf framehands-flatpak-repo.tar FrameHands.flatpak
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
+        with:
+          subject-path: FrameHands.flatpak
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-bundle
+          path: FrameHands.flatpak
+          compression-level: 0
+          retention-days: 14
 
   pages:
     if: github.ref_type == 'tag'

@@ -26,3 +26,9 @@ reaches everyone. It arrives here with the next packaged release.
 - The OpenVR library is downloaded from a pinned commit and checked against its SHA-256.
 - Releases are built in GitHub Actions from a tagged commit and signed. Flatpak checks
   the signature on install and on every update.
+- Each release's `FrameHands.flatpak` carries a build provenance attestation, which ties
+  it to the workflow and the commit that built it:
+
+  ```
+  gh attestation verify FrameHands.flatpak --repo syberphunk/framehands-flatpak
+  ```
