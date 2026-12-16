@@ -30,7 +30,8 @@ flatpak build-update-repo "${sign[@]}" --generate-static-deltas --prune "$out" >
 touch "$out/.nojekyll"
 
 ref=app/$ID/aarch64/$BRANCH
-commit=$(ostree --repo="$out" rev-parse "$ref")
+commit=$(cat "$out/refs/heads/$ref")
+[[ $commit =~ ^[0-9a-f]{64}$ ]] || { echo "no commit for $ref in $out" >&2; exit 1; }
 cat > "$out/update.json" <<JSON
 {
   "ref": "$ref",
