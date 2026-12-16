@@ -3,13 +3,20 @@ name: flatpak
 on:
   push:
     branches: [main]
-    tags: ['v*-flatpak.*']
   workflow_dispatch:
+    inputs:
+      version:
+        description: Version to build, such as 1.2.0-flatpak.3
+        required: false
+      promote:
+        description: Run whose build this tag publishes
+        required: false
 
 permissions: {}
 
 jobs:
   binaries:
+    if: ${{ !inputs.promote }}
     runs-on: ubuntu-22.04-arm
     timeout-minutes: 90
     permissions:
@@ -22,9 +29,14 @@ jobs:
           persist-credentials: false
       - name: Resolve the version
         id: version
+        env:
+          REQUESTED: ${{ inputs.version }}
         run: |
           set -eu
-          if [ "$GITHUB_REF_TYPE" = tag ]; then
+          if [ -n "$REQUESTED" ]; then
+            [[ $REQUESTED =~ ^[0-9]+\.[0-9]+\.[0-9]+-flatpak\.[0-9]+$ ]] || { echo "refusing version: $REQUESTED" >&2; exit 1; }
+            version=$REQUESTED
+          elif [ "$GITHUB_REF_TYPE" = tag ]; then
             version=${GITHUB_REF_NAME#v}
           else
             version=0.0.0-dev.$(git rev-parse --short=12 HEAD)
@@ -130,7 +142,7 @@ jobs:
           bash -n flatpak/build.sh
           bash -n flatpak/stage-pages.sh
       - name: Import the signing key
-        if: github.ref_type == 'tag'
+        if: inputs.version
         env:
           GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
         run: |
@@ -165,35 +177,70 @@ jobs:
           name: flatpak-repo
           path: framehands-flatpak-repo.tar
           compression-level: 0
-          retention-days: 14
+          retention-days: 30
+
+  promote:
+    if: ${{ github.ref_type == 'tag' && inputs.promote }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check the run to publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.promote }}
+        run: |
+          set -eu
+          [[ $RUN =~ ^[0-9]+$ ]] || { echo "refusing run: $RUN" >&2; exit 1; }
+          built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" \
+            --jq 'select(.path == ".github/workflows/flatpak.yml" and .conclusion == "success") | .head_sha')
+          [ "$built" = "$GITHUB_SHA" ] || { echo "run $RUN did not build $GITHUB_SHA" >&2; exit 1; }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: flatpak-repo
+          run-id: ${{ inputs.promote }}
+          github-token: ${{ github.token }}
+      - name: Install flatpak
+        run: |
+          sudo add-apt-repository -y ppa:flatpak/stable
+          sudo apt-get update
+          sudo apt-get install -y flatpak
+      - name: Check the build is this release
+        run: |
+          set -eu
+          tar -xf framehands-flatpak-repo.tar
+          flatpak remote-add --user --gpg-import=flatpak/signing-key.asc built "file://$PWD/repo"
+          subject=$(flatpak remote-info --user built app/io.github.syberphunk.FrameHands/aarch64/stable | sed -n 's/^ *Subject: //p')
+          [ "$subject" = "FrameHands ${GITHUB_REF_NAME#v} ($GITHUB_SHA)" ] || { echo "the build is $subject" >&2; exit 1; }
+      - name: Import the signing key
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+        run: |
+          set -eu
+          [ -n "$GPG_PRIVATE_KEY" ] || { echo "GPG_PRIVATE_KEY is not set" >&2; exit 1; }
+          d="$RUNNER_TEMP/gnupg"
+          mkdir -p "$d"
+          chmod 700 "$d"
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --homedir "$d" --batch --import
+          echo "FP_GPG_HOMEDIR=$d" >> "$GITHUB_ENV"
       - name: Stage the repository for Pages
-        if: github.ref_type == 'tag'
         env:
           OWNER: ${{ github.repository_owner }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -eu
-          bash flatpak/stage-pages.sh build/flatpak/repo "https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}" pages
-      - if: github.ref_type == 'tag'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
+          bash flatpak/stage-pages.sh repo "https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}" pages
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9
         with:
           path: pages
           include-hidden-files: true
-
-  bundle:
-    if: github.ref_type == 'tag'
-    needs: flatpak
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: flatpak-repo
-      - name: Unpack the bundle
-        run: tar -xf framehands-flatpak-repo.tar FrameHands.flatpak
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
           subject-path: FrameHands.flatpak
@@ -205,8 +252,7 @@ jobs:
           retention-days: 14
 
   pages:
-    if: github.ref_type == 'tag'
-    needs: flatpak
+    needs: promote
     runs-on: ubuntu-24.04
     permissions:
       pages: write
@@ -219,7 +265,6 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
 
   verify-pages:
-    if: github.ref_type == 'tag'
     needs: pages
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
