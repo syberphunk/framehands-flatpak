@@ -59,4 +59,6 @@ Url=$base/
 ${key_line}
 REPO
 
+sed -e "s#@URL@#$base#g" -e "s#@TAG@#${RELEASE_TAG:-development build}#g" "$here/index.html" > "$out/index.html"
+
 echo "$base/$ID.flatpakref"

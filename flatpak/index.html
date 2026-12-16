@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FrameHands for SteamOS</title>
+<style>
+:root { color-scheme: light dark; --fg: #1d1d20; --bg: #fafafa; --muted: #5c5c66; --box: #ececf0; --accent: #2a6fdb; --on-accent: #fff; }
+@media (prefers-color-scheme: dark) { :root { --fg: #ececf0; --bg: #1d1d20; --muted: #a8a8b3; --box: #2c2c33; --accent: #78aaff; --on-accent: #0f1e3a; } }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 18px/1.55 system-ui, sans-serif; }
+main { max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }
+h1 { font-size: 2rem; margin: 0 0 .5rem; }
+h2 { font-size: 1.3rem; margin: 2.25rem 0 .5rem; }
+p, li { margin: .5rem 0; }
+a { color: var(--accent); }
+.lead { color: var(--muted); }
+.cmd { display: flex; gap: .5rem; align-items: stretch; margin: .75rem 0; }
+code { background: var(--box); border-radius: 6px; padding: .1rem .35rem; font-size: .9em; }
+.cmd code { flex: 1; padding: .75rem; overflow-wrap: anywhere; }
+button { font: inherit; font-size: .9rem; border: 0; border-radius: 6px; padding: 0 1rem; background: var(--accent); color: var(--on-accent); cursor: pointer; }
+footer { margin-top: 3rem; color: var(--muted); font-size: .9rem; }
+</style>
+</head>
+<body>
+<main>
+<h1>FrameHands for SteamOS</h1>
+<p class="lead"><a href="https://github.com/AlistairBishop06/frametop-hands-only">FrameHands</a> adds camera-based hand tracking to SteamVR on the Steam Frame. It is by Alistair Bishop and DeeJanuz. This Flatpak and its FrameHands Setup app are by syberphunk.</p>
+
+<h2>Install</h2>
+<p>In Konsole on the Frame, run:</p>
+<div class="cmd"><code id="install">flatpak install --user @URL@/io.github.syberphunk.FrameHands.flatpakref</code><button type="button" data-copy="install">Copy</button></div>
+<p>Then:</p>
+<ol>
+<li>Open FrameHands Setup from + → Launch Application. It sets FrameHands up by itself, with no sudo.</li>
+<li>Restart SteamVR.</li>
+<li>Open FrameHands from + → Launch Application. Its tour turns hand tracking on. Keep a controller nearby.</li>
+</ol>
+<p>All FrameHands settings are in FrameHands itself, in SteamVR.</p>
+
+<h2>Update</h2>
+<p>Update with Discover or <code>flatpak update</code>.</p>
+
+<h2>Problems</h2>
+<p>Open FrameHands Setup and choose Troubleshooting to check for problems and read the logs. This is an unofficial package: please report packaging problems in the <a href="https://github.com/syberphunk/framehands-flatpak/issues">issues</a> rather than to FrameHands.</p>
+
+<h2>Remove</h2>
+<p>Open FrameHands Setup and choose Remove from SteamVR, then uninstall the Flatpak.</p>
+
+<h2>Licences</h2>
+<p>FrameHands is MIT licensed. The UmeTrack hand models are CC BY-NC 4.0, for non-commercial use only.</p>
+
+<footer>Version @TAG@ · <a href="https://github.com/syberphunk/framehands-flatpak">Source</a> · <a href="https://github.com/syberphunk/framehands-flatpak/releases">Releases</a></footer>
+</main>
+<script>
+for (const button of document.querySelectorAll("button[data-copy]")) {
+  button.addEventListener("click", async () => {
+    const text = document.getElementById(button.dataset.copy).textContent;
+    try { await navigator.clipboard.writeText(text); button.textContent = "Copied"; }
+    catch { getSelection().selectAllChildren(document.getElementById(button.dataset.copy)); button.textContent = "Selected"; }
+    setTimeout(() => { button.textContent = "Copy"; }, 2000);
+  });
+}
+</script>
+</body>
+</html>

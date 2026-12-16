@@ -2,7 +2,7 @@ name: flatpak
 
 on:
   push:
-    branches: [flatpak]
+    branches: [main]
     tags: ['v*-flatpak.*']
   workflow_dispatch:
 
@@ -208,6 +208,7 @@ jobs:
           url=https://$OWNER.github.io/${GITHUB_REPOSITORY#*/}
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
           flatpak install --user -y --noninteractive --from "$url/io.github.syberphunk.FrameHands.flatpakref"
+          curl -fsSL "$url/" | grep -q "$url/io.github.syberphunk.FrameHands.flatpakref"
           flatpak info --user io.github.syberphunk.FrameHands
           commit=$(flatpak info --user --show-commit io.github.syberphunk.FrameHands)
           curl -fsSL "$url/update.json" | python3 -c 'import json,sys; s=json.load(sys.stdin); sys.exit(0 if s["commit"]==sys.argv[1] else "update.json does not match the install")' "$commit"
